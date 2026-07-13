@@ -1,0 +1,247 @@
+/*===============================
+    Controladores productos
+================================*/
+
+// Importamos el modelo de los productos para poder comunicarlos con la BBDD
+import ProductModels from "../models/product.models.js"
+
+//////////////////////
+// GET all products
+/*export const getAllProducts = async (req, res) => {
+    try {
+
+        
+        const [rows] = await ProductModels.selectAllProducts();
+        // En rows guardamos los resultados de nuestra sentencia SQL
+        // console.log(rows);
+        // el objeto res nos permitira devolver un codigo de estado y un tipo de respuesta
+
+        ///////////////////
+        // Optimizacion 2: Respuesta 404 si la BBDD no devuelve productos
+        if (rows.length === 0) {
+            return res.status(404).json({
+                message: "No se encontraron productos"
+            })
+        }
+        
+        res.status(200).json({
+            
+            ///////////////////
+            // Optimizacion 3: Opcional, podemos devolver la cantidad de productos
+            total: rows.length,
+            payload: rows
+        });
+
+    } catch (error) {
+        console.log("Error obteniendo productos: ", error.message);
+
+        ///////////////////
+        // Optimizacion 4: Si fallo la conexion a la BBDD, tardo demasiado, la tabla no existe o hay error de sintaxis
+        res.status(500).json({
+            message: "Error interno al obtener productos"
+        })
+    }
+}*/
+
+
+
+export const getAllProducts = async (req, res) => {
+    try {
+
+        const page = parseInt(req.query.page);
+        const limit = parseInt(req.query.limit);
+
+        const offset = (page - 1) * limit;
+
+        const [rows] = await ProductModels.selectProductsPagination(limit, offset);
+        const [count] = await ProductModels.countProducts();
+
+        const total = count[0].total;
+        const totalPages = Math.ceil(total / limit);
+
+        res.status(200).json({
+            page,
+            limit,
+            total,
+            totalPages,
+            payload: rows
+        });
+
+    } catch (error) {
+        console.log(error);
+
+        res.status(500).json({
+            message: "Error interno al obtener productos"
+        });
+    }
+};
+
+
+//////////////////////
+// GET product by id
+export const getProductById = async (req, res) => {
+    try {
+        /*//////////////////////
+        // Optimizacion 1:  Ahora el id ya lo obtiene el middleware validateId
+        // Gracias al destructuring, agarramos el valor id de req.params
+        const { id } = req.params;
+        // const id = req.params.id -> misma solucion
+        */
+
+        const [rows] = await ProductModels.selectProductById(req.id);
+        // console.log(rows);
+
+        //////////////////////
+        // Optimizacion 3: Si no encontramos un producto con ese id, devolvemos 404
+        if(rows.length === 0) {
+            return res.status(404).json({
+                message: `No se encontro producto con id ${req.id}`
+            });
+        }
+
+        const producto = rows[0];
+
+        const mappedProduct = {
+            id: producto.id,
+            name: producto.nombre ?? producto.name,
+            image: producto.imagen ?? producto.image,
+            price: producto.precio ?? producto.price,
+            category: producto.categoria ?? producto.category,
+            active: producto.activo ?? producto.active
+        };
+
+        res.status(200).json({
+            payload: mappedProduct
+        });
+
+    } catch (error) {
+        console.log("Error obteniendo producto con id: ", error.message);
+
+        ///////////////////
+        // Optimizacion 4: Le devolvemos un status 500 al cliente
+        res.status(500).json({
+            message: `Error interno al obtener un producto con id ${req.id}`
+        });
+    }
+}
+
+
+//////////////////
+// POST product
+export const createProduct = async (req, res) => {
+
+    try {
+        // Optimizacion 1: Validamos los datos recibidos en el middleware validateProduct (validaciones mas especificas por campo y separadas en un middleware reutilizable)
+
+        // Gracias al middleware app.use(express.json()) puedo recibir la informacion como objetos en el req.body
+        // console.log(req.body); 
+
+        // Comprobamos que efectivamente vienen los datos del req.body parseados
+        /*{
+            name: 'Fernet Branca',
+            image: 'https://http2.mlstatic.com/D_Q_NP_2X_685551-MLA99433693010_112025-E.webp',
+            category: 'drink',
+            price: '123'
+        }*/
+
+        // Con destructuring, extraigo los datos del req.body en variables sueltas
+        const { name, image, category, price } = req.body;
+
+        // Optimizacion 2: Verificamos los datos de entrada
+        if (!name || !image || !category || !price) {
+            return res.status(400).json({
+                message: "Datos invalidos, asegurate de incluir todas las categorias"
+            });
+        }
+
+        // Optimizacion 3: Sanitizamos los strings antes de insertar para normalizar los datos
+        const cleanName = name.trim();
+
+        /*
+        console.log(`URL del refrigerio: ${image}`);
+        console.log(`Nombre del fernetazo: ${name}`);
+        console.log(price);
+        */
+        const [rows] = await ProductModels.insertProduct(cleanName, image, category, price);
+
+        // Optimizacion 5: En lugar de 200 OK, mejor 201 Created
+        res.status(201).json({
+            message: `Producto creado con exito con id ${rows.insertId}`,
+            productId: rows.insertId // Optimizacion 4: Obtenemos tambien el id creado
+        });
+
+    } catch (error) {
+        console.log(error);
+
+        // Optimizacion 6: Devolvemos una respuesta 500
+        res.status(500).json({
+            message: "Error interno del servidor"
+        })
+    }
+}
+
+//////////////////
+// UPDATE product
+export const modifyProduct = async (req, res) => {
+    try {
+        const { id, name, image, category, price, active } = req.body;
+
+        if (!name || !image || price == null || price === "" || !category) {
+            return res.status(400).json({
+                message: "Todos los campos son requeridos (name, image, price, category)"
+            });
+        }
+
+        const parsedId = parseInt(id, 10);
+        if (!parsedId || parsedId <= 0) {
+            return res.status(400).json({
+                message: "Id invalido para actualizar el producto"
+            });
+        }
+
+        const cleanName = name.trim();
+        const [result] = await ProductModels.updateProduct(cleanName, image, category, price, active, parsedId);
+
+        if (result.affectedRows === 0) {
+            return res.status(404).json({
+                message: "No se actualizó el producto"
+            });
+        }
+
+        return res.status(200).json({
+            message: `Producto con id ${parsedId} actualizado correctamente`
+        });
+
+    } catch (error) {
+        console.log(error);
+
+        res.status(500).json({
+            message: "Error interno al actualizar el producto"
+        });
+    }
+}
+
+//////////////////
+// DELETE product
+export const removeProduct = async (req, res) => {
+    try {
+        const [result] = await ProductModels.deleteProduct(req.id);
+
+        if (result.affectedRows === 0) {
+            return res.status(404).json({
+                message: `No se encontro producto con id ${req.id}`
+            });
+        }
+
+        res.status(200).json({
+            message: `Producto con id ${req.id} eliminado exitosamente`
+        });
+
+    } catch (error) {
+        console.log(error);
+
+        res.status(500).json({
+            message: "Error interno del servidor"
+        });
+    }
+}
